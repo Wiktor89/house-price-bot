@@ -160,15 +160,21 @@ func formatNetworkErr(err error) error {
 		return nil
 	}
 	msg := err.Error()
+	low := strings.ToLower(msg)
 	switch {
-	case strings.Contains(strings.ToLower(msg), "eof"):
-		return fmt.Errorf(`соединение оборвано (EOF) — сайт закрыл канал с IP виртуалки.
+	case strings.Contains(low, "x509") || strings.Contains(low, "certificate"):
+		return fmt.Errorf(`ошибка TLS (%s).
+
+На локальной машине с корпоративным прокси добавьте в .env:
+HOUSE_INSECURE_TLS=1
+и перезапустите ./run.sh`, msg)
+	case strings.Contains(low, "eof"):
+		return fmt.Errorf(`соединение оборвано (EOF).
 
 Что попробовать:
-• обновить cookie (F5 на странице объявления → Doc → cookie)
-• запустить ./run.sh на домашнем ПК, не на VPS
-• добавить HOUSE_PROXY в .env (резидентный прокси)
-• HOUSE_INSECURE_TLS=1 если корпоративный TLS`)
+• HOUSE_INSECURE_TLS=1 в .env (часто нужно на локальной машине)
+• обновить cookie
+• HOUSE_PROXY если IP всё же режут`)
 	case strings.Contains(msg, "INTERNAL_ERROR") || strings.Contains(msg, "stream error"):
 		return fmt.Errorf("сбой HTTP/2 (%s). Перезапустите ./run.sh", msg)
 	default:
@@ -180,7 +186,7 @@ func (c *Client) setBrowserHeaders(req *http.Request, referer string) {
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
-	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+	req.Header.Set("Accept-Encoding", "gzip, deflate")
 	req.Header.Set("Cache-Control", "no-cache")
 	req.Header.Set("Pragma", "no-cache")
 	req.Header.Set("Upgrade-Insecure-Requests", "1")

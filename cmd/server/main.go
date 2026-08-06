@@ -22,6 +22,7 @@ type chatResponse struct {
 }
 
 func main() {
+	house.LoadEnvFile(".env")
 	addr := env("HOST", "0.0.0.0") + ":" + env("PORT", "8000")
 
 	mux := http.NewServeMux()

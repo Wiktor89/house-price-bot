@@ -2,17 +2,23 @@
 
 Веб-чат: кидаете ссылку на объявление → бот сравнивает с соседними и резюмирует.
 
-## Как запускать
+## Локально (домашний ПК)
 
 ```bash
-cd ~/house-price-bot
+cd price-bot
 cp .env.example .env
-go run ./cmd/server
+# если корпоративная сеть / прокси:
+echo 'HOUSE_INSECURE_TLS=1' >> .env
+./run.sh
 ```
 
-Открыть: http://localhost:8000
+Открыть: http://127.0.0.1:8000
 
-Docker:
+Cookie можно вставить в поле внизу страницы — перезапуск не нужен.
+
+## VPS
+
+На VPS часто 403/EOF даже с cookie. Лучше запускать локально или через `HOUSE_PROXY`.
 
 ```bash
 cp .env.example .env
