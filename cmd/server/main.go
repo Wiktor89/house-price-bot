@@ -14,6 +14,7 @@ import (
 
 type chatRequest struct {
 	Message string `json:"message"`
+	Cookie  string `json:"cookie"`
 }
 
 type chatResponse struct {
@@ -22,7 +23,6 @@ type chatResponse struct {
 
 func main() {
 	addr := env("HOST", "0.0.0.0") + ":" + env("PORT", "8000")
-	client := house.NewClient()
 
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir("web")))
@@ -36,6 +36,7 @@ func main() {
 			writeJSON(w, http.StatusBadRequest, chatResponse{Reply: "Не понял запрос."})
 			return
 		}
+		client := house.NewClientWithCookie(req.Cookie)
 		reply := handleMessage(client, req.Message)
 		writeJSON(w, http.StatusOK, chatResponse{Reply: reply})
 	})

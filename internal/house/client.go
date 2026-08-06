@@ -21,6 +21,10 @@ type Client struct {
 }
 
 func NewClient() *Client {
+	return NewClientWithCookie(strings.TrimSpace(os.Getenv("HOUSE_COOKIE")))
+}
+
+func NewClientWithCookie(cookie string) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if proxy := strings.TrimSpace(os.Getenv("HOUSE_PROXY")); proxy != "" {
 		if u, err := url.Parse(proxy); err == nil {
@@ -35,13 +39,17 @@ func NewClient() *Client {
 	}
 
 	jar, _ := cookiejar.New(nil)
+	cookie = strings.TrimSpace(cookie)
+	if cookie == "" {
+		cookie = strings.TrimSpace(os.Getenv("HOUSE_COOKIE"))
+	}
 	return &Client{
 		HTTP: &http.Client{
 			Timeout:   35 * time.Second,
 			Transport: transport,
 			Jar:       jar,
 		},
-		Cookie: strings.TrimSpace(os.Getenv("HOUSE_COOKIE")),
+		Cookie: cookie,
 		Base:   BaseURL(),
 	}
 }
@@ -122,14 +130,8 @@ func (c *Client) setBrowserHeaders(req *http.Request) {
 func blockedHint(reason string) string {
 	return reason + `. Сайт режет запросы с этой машины.
 
-Что сделать:
-1. Откройте объявление в обычном браузере (где оно открывается).
-2. F12 → Network → клик по документу страницы → Request Headers → cookie.
-3. Вставьте значение в .env:
-   HOUSE_COOKIE="сюда_весь_cookie"
-4. Перезапустите: ./run.sh
-
-Без cookie с VPS часто будет 403/капча.`
+Вставьте cookie в поле внизу страницы и отправьте ссылку снова.
+Cookie: браузер → F12 → Network → документ страницы → Request Headers → cookie.`
 }
 
 func looksLikeCaptcha(html string) bool {
