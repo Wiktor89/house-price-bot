@@ -1,4 +1,6 @@
 .env
 house-price-bot
+house-price-bot.pid
+house-price-bot.log
 *.exe
 .idea
