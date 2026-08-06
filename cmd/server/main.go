@@ -1,0 +1,83 @@
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"house-price-bot/internal/analyze"
+	"house-price-bot/internal/house"
+)
+
+type chatRequest struct {
+	Message string `json:"message"`
+}
+
+type chatResponse struct {
+	Reply string `json:"reply"`
+}
+
+func main() {
+	addr := env("HOST", "0.0.0.0") + ":" + env("PORT", "8000")
+	client := house.NewClient()
+
+	mux := http.NewServeMux()
+	mux.Handle("/", http.FileServer(http.Dir("web")))
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, chatResponse{Reply: "Не понял запрос."})
+			return
+		}
+		reply := handleMessage(client, req.Message)
+		writeJSON(w, http.StatusOK, chatResponse{Reply: reply})
+	})
+	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+
+	log.Printf("house-price-bot on http://%s", addr)
+	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+func handleMessage(client *house.Client, message string) string {
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		return "Пришлите ссылку на объявление, например:\n" + house.OfferURL("331438749")
+	}
+	id, ok := house.ExtractOfferID(msg)
+	if !ok {
+		return "Нужна ссылка вида `/sale/flat/<id>/`.\nМожно просто вставить URL объявления."
+	}
+
+	offer, _, err := client.FetchOffer(id)
+	if err != nil {
+		return "Ошибка загрузки объявления: " + err.Error()
+	}
+	comps, err := client.FetchComps(offer)
+	if err != nil {
+		return "Объявление прочитал, но аналоги не собрались: " + err.Error()
+	}
+	return analyze.Evaluate(offer, comps, time.Now()).Summary
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func env(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
