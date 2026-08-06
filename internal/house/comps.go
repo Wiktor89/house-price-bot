@@ -8,11 +8,21 @@ import (
 )
 
 func (c *Client) FetchOffer(id string) (*Offer, string, error) {
-	html, err := c.Get(OfferURL(id))
+	url := OfferURL(id)
+	c.logAdd("объявление id=%s", id)
+	c.logAdd("GET %s", url)
+	html, meta, err := c.getWithMeta(url, url)
 	if err != nil {
+		c.logAdd("ошибка: %v", err)
 		return nil, "", err
 	}
+	c.logAdd("ответ: %s, %d байт", meta, len(html))
 	offer, err := ParseOffer(id, html)
+	if err != nil {
+		c.logAdd("парсинг: %v", err)
+		return nil, html, err
+	}
+	c.logAdd("распознано: %dк, %.1f м², %s", offer.Rooms, offer.TotalArea, moneyShort(offer.Price))
 	return offer, html, err
 }
 
@@ -35,11 +45,17 @@ func (c *Client) FetchComps(offer *Offer) ([]Comp, error) {
 	}
 
 	urls := compSearchURLs(offer, minArea, maxArea, maxPrice)
-	for _, u := range urls {
-		html, err := c.Get(u)
+	c.logAdd("поиск аналогов: %d выдач, площадь %.0f–%.0f м²", len(urls), minArea, maxArea)
+
+	for i, u := range urls {
+		label := compSourceLabel(u)
+		c.logAdd("аналоги [%d/%d] %s", i+1, len(urls), label)
+		html, meta, err := c.getWithMeta(u, offer.URL)
 		if err != nil {
+			c.logAdd("  → %v", err)
 			continue
 		}
+		batch := 0
 		for _, comp := range ParseComps(html, minArea, maxArea, minPrice, maxPrice, offer.ID) {
 			if offer.Rooms > 0 && comp.Rooms > 0 && comp.Rooms != offer.Rooms {
 				continue
@@ -49,9 +65,39 @@ func (c *Client) FetchComps(offer *Offer) ([]Comp, error) {
 			}
 			seen[comp.ID] = struct{}{}
 			all = append(all, comp)
+			batch++
 		}
+		c.logAdd("  → %s, +%d (всего %d)", meta, batch, len(all))
 	}
+	c.logAdd("итого аналогов: %d", len(all))
 	return all, nil
+}
+
+func compSourceLabel(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return "выдача"
+	}
+	q := p.Query()
+	switch {
+	case q.Get("house[0]") != "":
+		return "дом " + q.Get("house[0]")
+	case q.Get("street[0]") != "":
+		return "улица " + q.Get("street[0]")
+	case q.Get("district[0]") != "":
+		return "район " + q.Get("district[0]")
+	case q.Get("metro[0]") != "":
+		return "метро " + q.Get("metro[0]")
+	default:
+		return "общая выдача"
+	}
+}
+
+func moneyShort(v int64) string {
+	if v >= 1_000_000 {
+		return fmt.Sprintf("%.2f млн", float64(v)/1_000_000)
+	}
+	return fmt.Sprintf("%d", v)
 }
 
 func compSearchURLs(offer *Offer, minArea, maxArea float64, maxPrice int64) []string {

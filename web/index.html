@@ -67,7 +67,14 @@
       background: var(--user);
       color: white;
     }
-    .msg strong { font-weight: 700; }
+    .msg.log {
+      align-self: flex-start;
+      background: #f5f0e6;
+      border: 1px dashed var(--line);
+      font-size: 13px;
+      color: var(--muted);
+      max-width: 100%;
+    }
     .composer {
       display: flex;
       flex-direction: column;
@@ -146,8 +153,12 @@
     const cookieInput = document.getElementById('cookie');
     const button = form.querySelector('button');
     const COOKIE_KEY = 'house_price_cookie';
+    const URL_KEY = 'house_price_url';
 
+    input.value = localStorage.getItem(URL_KEY) || '';
     cookieInput.value = localStorage.getItem(COOKIE_KEY) || '';
+    input.addEventListener('change', () => localStorage.setItem(URL_KEY, input.value.trim()));
+    input.addEventListener('blur', () => localStorage.setItem(URL_KEY, input.value.trim()));
     cookieInput.addEventListener('change', () => {
       localStorage.setItem(COOKIE_KEY, cookieInput.value.trim());
     });
@@ -181,8 +192,8 @@
       if (!message) return;
       const cookie = cookieInput.value.trim();
       localStorage.setItem(COOKIE_KEY, cookie);
+      localStorage.setItem(URL_KEY, message);
       add('user', message);
-      input.value = '';
       button.disabled = true;
       add('bot', 'Смотрю объявление и аналоги…');
       const thinking = log.lastChild;

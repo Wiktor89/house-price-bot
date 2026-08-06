@@ -37,8 +37,15 @@ func main() {
 			return
 		}
 		client := house.NewClientWithCookie(req.Cookie)
+		client.Log.Add("старт запроса")
 		if client.CookieLen() > 0 {
-			log.Printf("chat request with cookie len=%d", client.CookieLen())
+			client.Log.Add("cookie: %d символов", client.CookieLen())
+			log.Printf("chat cookie len=%d", client.CookieLen())
+		} else {
+			client.Log.Add("cookie: не передан")
+		}
+		if p := strings.TrimSpace(os.Getenv("HOUSE_PROXY")); p != "" {
+			client.Log.Add("прокси: включён")
 		}
 		reply := handleMessage(client, req.Message)
 		writeJSON(w, http.StatusOK, chatResponse{Reply: reply})
@@ -59,18 +66,18 @@ func handleMessage(client *house.Client, message string) string {
 	}
 	id, ok := house.ExtractOfferID(msg)
 	if !ok {
-		return "Нужна ссылка вида `/sale/flat/<id>/`.\nМожно просто вставить URL объявления."
+		return "Нужна ссылка вида `/sale/flat/<id>/`.\nМожно просто вставить URL объявления." + client.Log.Text()
 	}
 
 	offer, _, err := client.FetchOffer(id)
 	if err != nil {
-		return "Ошибка загрузки объявления: " + err.Error()
+		return "Ошибка загрузки объявления: " + err.Error() + client.Log.Text()
 	}
 	comps, err := client.FetchComps(offer)
 	if err != nil {
-		return "Объявление прочитал, но аналоги не собрались: " + err.Error()
+		return "Объявление прочитал, но аналоги не собрались: " + err.Error() + client.Log.Text()
 	}
-	return analyze.Evaluate(offer, comps, time.Now()).Summary
+	return analyze.Evaluate(offer, comps, time.Now()).Summary + client.Log.Text()
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

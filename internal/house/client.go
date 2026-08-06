@@ -18,6 +18,7 @@ type Client struct {
 	HTTP   *http.Client
 	Cookie string
 	Base   string
+	Log    *FetchLog
 }
 
 func NewClient() *Client {
@@ -26,6 +27,7 @@ func NewClient() *Client {
 
 func NewClientWithCookie(cookie string) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ForceAttemptHTTP2 = false
 	if proxy := strings.TrimSpace(os.Getenv("HOUSE_PROXY")); proxy != "" {
 		if u, err := url.Parse(proxy); err == nil {
 			transport.Proxy = http.ProxyURL(u)
@@ -47,12 +49,13 @@ func NewClientWithCookie(cookie string) *Client {
 	applyCookies(jar, base, cookie)
 	return &Client{
 		HTTP: &http.Client{
-			Timeout:   35 * time.Second,
+			Timeout:   45 * time.Second,
 			Transport: transport,
 			Jar:       jar,
 		},
 		Cookie: cookie,
 		Base:   base,
+		Log:    NewFetchLog(),
 	}
 }
 
@@ -60,14 +63,19 @@ func (c *Client) CookieLen() int {
 	return len(c.Cookie)
 }
 
-func (c *Client) Get(rawURL string) (string, error) {
-	return c.get(rawURL, rawURL)
+func (c *Client) logAdd(format string, args ...any) {
+	c.Log.Add(format, args...)
 }
 
-func (c *Client) get(rawURL, referer string) (string, error) {
+func (c *Client) Get(rawURL string) (string, error) {
+	html, _, err := c.getWithMeta(rawURL, rawURL)
+	return html, err
+}
+
+func (c *Client) getWithMeta(rawURL, referer string) (string, string, error) {
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	c.setBrowserHeaders(req, referer)
 	if c.Cookie != "" {
@@ -76,29 +84,38 @@ func (c *Client) get(rawURL, referer string) (string, error) {
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return "", err
+		return "", "", formatNetworkErr(err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	html := string(body)
+	meta := fmt.Sprintf("HTTP %d", resp.StatusCode)
 
 	switch {
 	case resp.StatusCode == http.StatusOK:
 		if looksLikeCaptcha(html) {
-			return "", fmt.Errorf("%s", blockedHint("капча", c.CookieLen()))
+			return "", meta, fmt.Errorf("%s", blockedHint("капча", c.CookieLen()))
 		}
-		return html, nil
+		return html, meta, nil
 	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized:
-		return "", fmt.Errorf("%s", blockedHint(fmt.Sprintf("http %d", resp.StatusCode), c.CookieLen()))
+		return "", meta, fmt.Errorf("%s", blockedHint(fmt.Sprintf("http %d", resp.StatusCode), c.CookieLen()))
 	case resp.StatusCode >= 400:
-		return "", fmt.Errorf("http %d", resp.StatusCode)
+		return "", meta, fmt.Errorf("http %d", resp.StatusCode)
 	default:
-		return html, nil
+		return html, meta, nil
 	}
+}
+
+func formatNetworkErr(err error) error {
+	msg := err.Error()
+	if strings.Contains(msg, "INTERNAL_ERROR") || strings.Contains(msg, "stream error") {
+		return fmt.Errorf("сбой HTTP/2 со стороны сайта (%s). Перезапустите ./run.sh — в новой версии HTTP/2 отключён", msg)
+	}
+	return err
 }
 
 func (c *Client) setBrowserHeaders(req *http.Request, referer string) {
@@ -126,20 +143,14 @@ func blockedHint(reason string, cookieLen int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s. Сайт режет запросы с IP виртуалки", reason)
 	if cookieLen > 0 {
-		fmt.Fprintf(&b, " (cookie получен: %d символов, но IP всё равно заблокирован)", cookieLen)
+		fmt.Fprintf(&b, " (cookie: %d символов)", cookieLen)
 	} else {
 		b.WriteString(" (cookie не передан)")
 	}
 	b.WriteString(`.
 
-Как скопировать cookie правильно:
-1. Откройте объявление в Chrome.
-2. F12 → Network → включите «Doc» / «Документ».
-3. Обновите страницу (F5).
-4. Кликните ПЕРВУЮ строку — сам документ (sale/flat/...), НЕ frontend-metrics и НЕ send-stats.
-5. Headers → Request Headers → cookie → скопируйте значение целиком.
-
-Если с cookie всё равно 403 — нужен прокси: HOUSE_PROXY в .env или запуск ./run.sh на домашнем ПК.`)
+Cookie копируйте из запроса «document» (sale/flat/...), не из frontend-metrics.
+Если 403 остаётся — HOUSE_PROXY или запуск на домашнем ПК.`)
 	return b.String()
 }
 
