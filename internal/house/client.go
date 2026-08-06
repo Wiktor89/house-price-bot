@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"strings"
@@ -16,6 +17,7 @@ const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 
 type Client struct {
 	HTTP   *http.Client
 	Cookie string
+	Base   string
 }
 
 func NewClient() *Client {
@@ -31,23 +33,41 @@ func NewClient() *Client {
 		}
 		transport.TLSClientConfig.InsecureSkipVerify = true
 	}
+
+	jar, _ := cookiejar.New(nil)
 	return &Client{
 		HTTP: &http.Client{
 			Timeout:   35 * time.Second,
 			Transport: transport,
+			Jar:       jar,
 		},
 		Cookie: strings.TrimSpace(os.Getenv("HOUSE_COOKIE")),
+		Base:   BaseURL(),
 	}
 }
 
 func (c *Client) Get(rawURL string) (string, error) {
+	// Without browser cookie, warmup usually just burns another 403 on VPS.
+	if c.Cookie != "" {
+		_ = c.warmup()
+	}
+	return c.get(rawURL)
+}
+
+func (c *Client) warmup() error {
+	if c.Base == "" {
+		return nil
+	}
+	_, err := c.get(c.Base + "/")
+	return err
+}
+
+func (c *Client) get(rawURL string) (string, error) {
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
+	c.setBrowserHeaders(req)
 	if c.Cookie != "" {
 		req.Header.Set("Cookie", c.Cookie)
 	}
@@ -63,13 +83,53 @@ func (c *Client) Get(rawURL string) (string, error) {
 		return "", err
 	}
 	html := string(body)
-	if resp.StatusCode != http.StatusOK {
+
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		if looksLikeCaptcha(html) {
+			return "", fmt.Errorf("%s", blockedHint("капча"))
+		}
+		return html, nil
+	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized:
+		return "", fmt.Errorf("%s", blockedHint(fmt.Sprintf("http %d", resp.StatusCode)))
+	case resp.StatusCode >= 400:
 		return "", fmt.Errorf("http %d", resp.StatusCode)
+	default:
+		return html, nil
 	}
-	if looksLikeCaptcha(html) {
-		return "", fmt.Errorf("сайт вернул капчу: откройте сайт объявлений в браузере, скопируйте Cookie в HOUSE_COOKIE и перезапустите")
+}
+
+func (c *Client) setBrowserHeaders(req *http.Request) {
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+	req.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("Pragma", "no-cache")
+	req.Header.Set("Upgrade-Insecure-Requests", "1")
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("Sec-Fetch-Site", "none")
+	req.Header.Set("Sec-Fetch-User", "?1")
+	req.Header.Set("sec-ch-ua", `"Chromium";v="128", "Not;A=Brand";v="24", "Google Chrome";v="128"`)
+	req.Header.Set("sec-ch-ua-mobile", "?0")
+	req.Header.Set("sec-ch-ua-platform", `"Windows"`)
+	if c.Base != "" {
+		req.Header.Set("Referer", c.Base+"/")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
-	return html, nil
+}
+
+func blockedHint(reason string) string {
+	return reason + `. Сайт режет запросы с этой машины.
+
+Что сделать:
+1. Откройте объявление в обычном браузере (где оно открывается).
+2. F12 → Network → клик по документу страницы → Request Headers → cookie.
+3. Вставьте значение в .env:
+   HOUSE_COOKIE="сюда_весь_cookie"
+4. Перезапустите: ./run.sh
+
+Без cookie с VPS часто будет 403/капча.`
 }
 
 func looksLikeCaptcha(html string) bool {
