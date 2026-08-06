@@ -66,6 +66,9 @@ func handleMessage(client *house.Client, message string) string {
 	}
 	id, ok := house.ExtractOfferID(msg)
 	if !ok {
+		if strings.Contains(msg, "_CIAN") || strings.Contains(msg, "cookie") || strings.Count(msg, "=") > 3 {
+			return "Похоже, в поле ссылки вставлен **cookie**, а не URL.\n\nСсылку — в верхнее поле.\nCookie — в нижнее." + client.Log.Text()
+		}
 		return "Нужна ссылка вида `/sale/flat/<id>/`.\nМожно просто вставить URL объявления." + client.Log.Text()
 	}
 

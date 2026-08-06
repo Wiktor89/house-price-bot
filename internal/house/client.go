@@ -28,6 +28,13 @@ func NewClient() *Client {
 func NewClientWithCookie(cookie string) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ForceAttemptHTTP2 = false
+	transport.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	transport.MaxIdleConns = 10
+	transport.IdleConnTimeout = 30 * time.Second
+	transport.TLSHandshakeTimeout = 15 * time.Second
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.ExpectContinueTimeout = 5 * time.Second
+
 	if proxy := strings.TrimSpace(os.Getenv("HOUSE_PROXY")); proxy != "" {
 		if u, err := url.Parse(proxy); err == nil {
 			transport.Proxy = http.ProxyURL(u)
@@ -49,7 +56,7 @@ func NewClientWithCookie(cookie string) *Client {
 	applyCookies(jar, base, cookie)
 	return &Client{
 		HTTP: &http.Client{
-			Timeout:   45 * time.Second,
+			Timeout:   60 * time.Second,
 			Transport: transport,
 			Jar:       jar,
 		},
@@ -73,24 +80,48 @@ func (c *Client) Get(rawURL string) (string, error) {
 }
 
 func (c *Client) getWithMeta(rawURL, referer string) (string, string, error) {
+	const maxAttempts = 3
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if attempt > 1 {
+			c.logAdd("повтор %d/%d после ошибки: %v", attempt, maxAttempts, lastErr)
+			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+		}
+		html, meta, err := c.doOnce(rawURL, referer, attempt > 1)
+		if err == nil {
+			return html, meta, nil
+		}
+		lastErr = err
+		if !isRetryable(err) {
+			return "", meta, err
+		}
+	}
+	return "", "", formatNetworkErr(lastErr)
+}
+
+func (c *Client) doOnce(rawURL, referer string, retry bool) (string, string, error) {
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", "", err
 	}
 	c.setBrowserHeaders(req, referer)
+	if retry {
+		req.Close = true
+		req.Header.Set("Connection", "close")
+	}
 	if c.Cookie != "" {
 		req.Header.Set("Cookie", c.Cookie)
 	}
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return "", "", formatNetworkErr(err)
+		return "", "", err
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return "", "", err
+		return "", fmt.Sprintf("HTTP %d", resp.StatusCode), err
 	}
 	html := string(body)
 	meta := fmt.Sprintf("HTTP %d", resp.StatusCode)
@@ -110,18 +141,46 @@ func (c *Client) getWithMeta(rawURL, referer string) (string, string, error) {
 	}
 }
 
-func formatNetworkErr(err error) error {
-	msg := err.Error()
-	if strings.Contains(msg, "INTERNAL_ERROR") || strings.Contains(msg, "stream error") {
-		return fmt.Errorf("сбой HTTP/2 со стороны сайта (%s). Перезапустите ./run.sh — в новой версии HTTP/2 отключён", msg)
+func isRetryable(err error) bool {
+	if err == nil {
+		return false
 	}
-	return err
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "eof") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "internal_error") ||
+		strings.Contains(msg, "stream error") ||
+		strings.Contains(msg, "timeout") ||
+		strings.Contains(msg, "tls:")
+}
+
+func formatNetworkErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(strings.ToLower(msg), "eof"):
+		return fmt.Errorf(`соединение оборвано (EOF) — сайт закрыл канал с IP виртуалки.
+
+Что попробовать:
+• обновить cookie (F5 на странице объявления → Doc → cookie)
+• запустить ./run.sh на домашнем ПК, не на VPS
+• добавить HOUSE_PROXY в .env (резидентный прокси)
+• HOUSE_INSECURE_TLS=1 если корпоративный TLS`)
+	case strings.Contains(msg, "INTERNAL_ERROR") || strings.Contains(msg, "stream error"):
+		return fmt.Errorf("сбой HTTP/2 (%s). Перезапустите ./run.sh", msg)
+	default:
+		return err
+	}
 }
 
 func (c *Client) setBrowserHeaders(req *http.Request, referer string) {
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
 	req.Header.Set("Cache-Control", "no-cache")
 	req.Header.Set("Pragma", "no-cache")
 	req.Header.Set("Upgrade-Insecure-Requests", "1")
@@ -149,8 +208,8 @@ func blockedHint(reason string, cookieLen int) string {
 	}
 	b.WriteString(`.
 
-Cookie копируйте из запроса «document» (sale/flat/...), не из frontend-metrics.
-Если 403 остаётся — HOUSE_PROXY или запуск на домашнем ПК.`)
+Cookie — из запроса «document» (sale/flat/...), не из frontend-metrics.
+Если не помогает — HOUSE_PROXY или запуск на домашнем ПК.`)
 	return b.String()
 }
 
