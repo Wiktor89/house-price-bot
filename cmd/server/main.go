@@ -37,6 +37,9 @@ func main() {
 			return
 		}
 		client := house.NewClientWithCookie(req.Cookie)
+		if client.CookieLen() > 0 {
+			log.Printf("chat request with cookie len=%d", client.CookieLen())
+		}
 		reply := handleMessage(client, req.Message)
 		writeJSON(w, http.StatusOK, chatResponse{Reply: reply})
 	})

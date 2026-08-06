@@ -135,9 +135,9 @@
         <button type="submit">Отправить</button>
       </div>
       <div class="cookie-label">Cookie (если 403 / капча)</div>
-      <textarea id="cookie" placeholder="Вставьте cookie из браузера (F12 → Network → cookie)" spellcheck="false"></textarea>
+      <textarea id="cookie" placeholder="Cookie из запроса «document» (sale/flat/...), не из frontend-metrics" spellcheck="false"></textarea>
     </form>
-    <div class="hint">Cookie сохраняется в этом браузере локально и уходит только на ваш сервер вместе со ссылкой.</div>
+    <div class="hint">F12 → Network → фильтр Doc → F5 → первая строка (документ объявления) → Headers → cookie. Сохраняется локально в браузере.</div>
   </div>
   <script>
     const log = document.getElementById('log');
